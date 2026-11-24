@@ -85,6 +85,11 @@ const MULTI_CHILD_ENTITIES = [
   'wewenang', 'korelasiJabatan', 'kondisiLingkungan', 'risikoBahaya'
 ];
 
+// ID jabatan wajib aman dipakai sebagai segmen path RTDB: tanpa '/', tanpa '.',
+// tanpa karakter khusus, dan bukan kunci warisan objek (prototype pollution).
+const SAFE_JABATAN_ID_RE = /^[A-Za-z0-9_-]+$/;
+const RESERVED_DB_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
 // ============================================================================
 // STATE IN-MEMORY & METRIK MONITOR
 // ============================================================================
@@ -393,6 +398,7 @@ function getDbNode(p) {
   let cur = db;
   for (const seg of parts) {
     if (cur === null || cur === undefined || typeof cur !== 'object') return null;
+    if (!Object.hasOwn(cur, seg)) return null;
     cur = cur[seg];
   }
   return cur === undefined ? null : cur;
@@ -418,7 +424,7 @@ function setDbNode(p, val) {
   let cur = db;
   for (let i = 0; i < parts.length - 1; i++) {
     const seg = parts[i];
-    if (cur[seg] === null || cur[seg] === undefined || typeof cur[seg] !== 'object') {
+    if (!Object.hasOwn(cur, seg) || cur[seg] === null || cur[seg] === undefined || typeof cur[seg] !== 'object') {
       if (val === null || val === undefined) return;
       cur[seg] = {};
     }
@@ -1028,8 +1034,10 @@ function updateKelasJabatanBatch(currentUser, ids, kelasJabatan, year = '2026') 
   }
   if (list.length > 10000) throw new Error('Maksimal 10.000 jabatan per perubahan.');
   for (const id of list) {
-    if (typeof id !== 'string' || id.trim() === '') {
-      throw new Error('ID jabatan tidak valid.');
+    if (typeof id !== 'string' || id.trim() === '' || !SAFE_JABATAN_ID_RE.test(id) || RESERVED_DB_KEYS.has(id)) {
+      const err = new Error('ID jabatan tidak valid.');
+      err.statusCode = 400;
+      throw err;
     }
   }
   if (new Set(list).size !== list.length) {

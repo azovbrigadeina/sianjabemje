@@ -350,6 +350,18 @@ async function main() {
   }
   check('KELAS-BATCH: Homeserver menolak operator lintas OPD', hsDenied);
 
+  var gasHostileDenied = 0;
+  gasPatch = null;
+  var hostileIds = ['constructor', '__proto__', '__proto__/toString', 'j1/nama'];
+  for (var hi = 0; hi < hostileIds.length; hi++) {
+    try {
+      sandbox.updateKelasJabatanBatch_({ role: 'admin' }, { ids: [hostileIds[hi]], kelasJabatan: 12 });
+    } catch (e) {
+      if (/ID jabatan tidak valid/.test(String(e && e.message))) gasHostileDenied++;
+    }
+  }
+  check('KELAS-BATCH: GAS menolak ID berbahaya tanpa menulis', gasHostileDenied === hostileIds.length && gasPatch === null, { gasHostileDenied: gasHostileDenied });
+
   // ----------------------------------------------------------
   // Ringkasan
   // ----------------------------------------------------------

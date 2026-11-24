@@ -174,6 +174,11 @@ function invalidateCache_(entity) {
   removeLargeCache_(key2);
 }
 
+// ID jabatan wajib aman dipakai sebagai segmen path RTDB: tanpa '/', tanpa '.',
+// tanpa karakter khusus, dan bukan kunci warisan objek (prototype pollution).
+var SAFE_JABATAN_ID_RE_ = /^[A-Za-z0-9_-]+$/;
+var RESERVED_DB_KEYS_ = { '__proto__': true, 'constructor': true, 'prototype': true };
+
 // Epoch cache detail jabatan: satu angka di ScriptProperties yang ikut menjadi
 // bagian key cache jfull. Menaikkan epoch membuat SELURUH cache detail jabatan
 // (semua ID) langsung tidak terpakai tanpa perlu menghapus satu per satu —
@@ -1681,7 +1686,8 @@ function updateKelasJabatanBatch_(currentUser, payload) {
     var seenIds = Object.create(null);
     for (var i = 0; i < ids.length; i++) {
       var rawId = ids[i];
-      if (typeof rawId !== 'string' || rawId.trim() === '') {
+      if (typeof rawId !== 'string' || rawId.trim() === '' ||
+          !SAFE_JABATAN_ID_RE_.test(rawId) || RESERVED_DB_KEYS_[rawId]) {
         throw new Error('ID jabatan tidak valid.');
       }
     }
@@ -1716,7 +1722,7 @@ function updateKelasJabatanBatch_(currentUser, payload) {
     for (var j = 0; j < ids.length; j++) {
       var id = ids[j];
       var rec = allRecords[id];
-      if (!rec) {
+      if (!Object.prototype.hasOwnProperty.call(allRecords, id) || !rec) {
         throw new Error('Jabatan dengan ID ' + id + ' tidak ditemukan.');
       }
       if (!isAdmin) {
@@ -1730,7 +1736,7 @@ function updateKelasJabatanBatch_(currentUser, payload) {
     }
 
     var now = new Date().toISOString();
-    var patchPayload = {};
+    var patchPayload = Object.create(null);
     for (var k = 0; k < ids.length; k++) {
       patchPayload[ids[k]] = { kelasJabatan: kelasJabatan, updatedAt: now };
     }

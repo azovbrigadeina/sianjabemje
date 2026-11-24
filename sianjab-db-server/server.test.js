@@ -273,6 +273,13 @@ test('Sianjab Homeserver DB Engine - O(1) Secondary Index, CRUD, Bulk & Outbox',
       () => call({ ids: Array.from({ length: 10001 }, (_, i) => `x${i}`), kelasJabatan: 12 }),
       /10\.000/
     );
+    await assert.rejects(() => call({ ids: ['jab_1/nama'], kelasJabatan: 12 }), /ID jabatan tidak valid/);
+    await assert.rejects(() => call({ ids: ['constructor'], kelasJabatan: 12 }), /ID jabatan tidak valid/);
+    await assert.rejects(() => call({ ids: ['__proto__/toString'], kelasJabatan: 12 }), /ID jabatan tidak valid/);
+    await assert.rejects(() => call({ ids: ['__proto__'], kelasJabatan: 12 }), /ID jabatan tidak valid/);
+    assert.equal(typeof Object.prototype.toString, 'function');
+    assert.equal(String({}), '[object Object]');
+    assert.equal(getDbNode('2027/jabatan/constructor'), null);
     assert.equal(getDbNode('2027/jabatan/jab_1').kelasJabatan, before);
   });
 
