@@ -207,6 +207,82 @@ test('Sianjab Homeserver DB Engine - O(1) Secondary Index, CRUD, Bulk & Outbox',
     assert.equal(refs.length, 2);
   });
 
+  await t.test('updateKelasJabatanBatch mengubah banyak kelas sekaligus (admin)', async () => {
+    dirtyPaths.clear();
+    const res = await handleSianjabAction(
+      'updateKelasJabatanBatch',
+      { token: adminToken, tahun: '2027' },
+      { ids: ['jab_1', 'jab_3'], kelasJabatan: 12 },
+      '127.0.0.1'
+    );
+    assert.equal(res.count, 2);
+    assert.equal(getDbNode('2027/jabatan/jab_1').kelasJabatan, 12);
+    assert.equal(getDbNode('2027/jabatan/jab_3').kelasJabatan, 12);
+    assert.equal(getDbNode('2027/jabatan/jab_1').nama, 'Kepala Dinas Kesehatan');
+    assert.ok(dirtyPaths.has('2027/jabatan'));
+  });
+
+  await t.test('updateKelasJabatanBatch menolak operator lintas OPD tanpa partial write', async () => {
+    const before = getDbNode('2027/jabatan/jab_1').kelasJabatan;
+    await assert.rejects(
+      () => handleSianjabAction(
+        'updateKelasJabatanBatch',
+        { token: operatorToken, tahun: '2027' },
+        { ids: ['jab_1', 'jab_3'], kelasJabatan: 11 },
+        '127.0.0.1'
+      ),
+      /Forbidden/
+    );
+    assert.equal(getDbNode('2027/jabatan/jab_1').kelasJabatan, before);
+  });
+
+  await t.test('updateKelasJabatanBatch mengizinkan operator pada OPD sendiri', async () => {
+    const res = await handleSianjabAction(
+      'updateKelasJabatanBatch',
+      { token: operatorToken, tahun: '2027' },
+      { ids: ['jab_1', 'jab_2'], kelasJabatan: 11 },
+      '127.0.0.1'
+    );
+    assert.equal(res.count, 2);
+    assert.equal(getDbNode('2027/jabatan/jab_1').kelasJabatan, 11);
+    assert.equal(getDbNode('2027/jabatan/jab_2').kelasJabatan, 11);
+  });
+
+  await t.test('updateKelasJabatanBatch memvalidasi kelas dan daftar ID', async () => {
+    const call = (body) => handleSianjabAction(
+      'updateKelasJabatanBatch',
+      { token: adminToken, tahun: '2027' },
+      body,
+      '127.0.0.1'
+    );
+    const before = getDbNode('2027/jabatan/jab_1').kelasJabatan;
+    await assert.rejects(
+      () => call({ ids: [], kelasJabatan: 12 }),
+      (e) => e.statusCode === 400 && /kosong/i.test(e.message)
+    );
+    await assert.rejects(() => call({ ids: ['jab_1'], kelasJabatan: 0 }), /Kelas jabatan/);
+    await assert.rejects(() => call({ ids: ['jab_1'], kelasJabatan: 18 }), /Kelas jabatan/);
+    await assert.rejects(() => call({ ids: ['jab_1'], kelasJabatan: 12.5 }), /Kelas jabatan/);
+    await assert.rejects(() => call({ ids: ['jab_1'], kelasJabatan: '12' }), /Kelas jabatan/);
+    await assert.rejects(
+      () => call({ ids: ['jab_1', 'jab_1'], kelasJabatan: 12 }),
+      (e) => e.statusCode === 400 && /duplikat/i.test(e.message)
+    );
+    await assert.rejects(() => call({ ids: ['tidak_ada'], kelasJabatan: 12 }), /tidak ditemukan/i);
+    await assert.rejects(
+      () => call({ ids: Array.from({ length: 10001 }, (_, i) => `x${i}`), kelasJabatan: 12 }),
+      /10\.000/
+    );
+    await assert.rejects(() => call({ ids: ['jab_1/nama'], kelasJabatan: 12 }), /ID jabatan tidak valid/);
+    await assert.rejects(() => call({ ids: ['constructor'], kelasJabatan: 12 }), /ID jabatan tidak valid/);
+    await assert.rejects(() => call({ ids: ['__proto__/toString'], kelasJabatan: 12 }), /ID jabatan tidak valid/);
+    await assert.rejects(() => call({ ids: ['__proto__'], kelasJabatan: 12 }), /ID jabatan tidak valid/);
+    assert.equal(typeof Object.prototype.toString, 'function');
+    assert.equal(String({}), '[object Object]');
+    assert.equal(getDbNode('2027/jabatan/constructor'), null);
+    assert.equal(getDbNode('2027/jabatan/jab_1').kelasJabatan, before);
+  });
+
   await t.test('HTTP Server merespons /_homeserver/status dan ETag 304 pada GET /api', async () => {
     const server = createAppServer();
     await new Promise((r) => server.listen(0, '127.0.0.1', r));

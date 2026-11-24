@@ -174,9 +174,41 @@ function invalidateCache_(entity) {
   removeLargeCache_(key2);
 }
 
+// ID jabatan wajib aman dipakai sebagai segmen path RTDB: tanpa '/', tanpa '.',
+// tanpa karakter khusus, dan bukan kunci warisan objek (prototype pollution).
+var SAFE_JABATAN_ID_RE_ = /^[A-Za-z0-9_-]+$/;
+var RESERVED_DB_KEYS_ = { '__proto__': true, 'constructor': true, 'prototype': true };
+
+// Epoch cache detail jabatan: satu angka di ScriptProperties yang ikut menjadi
+// bagian key cache jfull. Menaikkan epoch membuat SELURUH cache detail jabatan
+// (semua ID) langsung tidak terpakai tanpa perlu menghapus satu per satu —
+// dipakai oleh updateKelasJabatanBatch_ yang mengubah banyak record sekaligus.
+var jabatanCacheEpochMemo_ = null;
+
+function getJabatanCacheEpoch_() {
+  if (jabatanCacheEpochMemo_ !== null) return jabatanCacheEpochMemo_;
+  var raw = PropertiesService.getScriptProperties().getProperty('JABATAN_CACHE_EPOCH');
+  var epoch = parseInt(raw, 10);
+  if (!isFinite(epoch) || epoch < 0) epoch = 0;
+  jabatanCacheEpochMemo_ = String(epoch);
+  return jabatanCacheEpochMemo_;
+}
+
+function bumpJabatanCacheEpoch_() {
+  var current = parseInt(getJabatanCacheEpoch_(), 10);
+  if (!isFinite(current) || current < 0) current = 0;
+  var next = String(current + 1);
+  PropertiesService.getScriptProperties().setProperty('JABATAN_CACHE_EPOCH', next);
+  jabatanCacheEpochMemo_ = next;
+}
+
+function getJabatanFullCacheKey_(id) {
+  return 'fb_' + CURRENT_TAHUN + '_jfull_' + id + '_e' + getJabatanCacheEpoch_();
+}
+
 function invalidateJabatanCache_(jabatanId) {
   if (jabatanId) {
-    removeLargeCache_('fb_' + CURRENT_TAHUN + '_jfull_' + jabatanId);
+    removeLargeCache_(getJabatanFullCacheKey_(jabatanId));
   }
   removeLargeCache_('fb_' + CURRENT_TAHUN + '_statusSummary');
 }
@@ -571,6 +603,9 @@ function handleRequest_(e) {
       case 'updateUrutanBatch':
         // A6 (audit 2026-10-07): currentUser wajib — cek kepemilikan tiap baris
         result = updateUrutanBatch_(currentUser, entity, data);
+        break;
+      case 'updateKelasJabatanBatch':
+        result = updateKelasJabatanBatch_(currentUser, data);
         break;
       case 'saveBulkAnjabData':
         assertJabatanAccess_(currentUser, parentId);
@@ -1624,6 +1659,99 @@ function updateUrutanBatch_(currentUser, entity, updates) {
   }
 }
 
+// Ubah kelas jabatan banyak record sekaligus (paritas Homeserver
+// updateKelasJabatanBatch). Seluruh input divalidasi dan SEMUA record
+// diotorisasi sebelum satu pun ditulis, sehingga kegagalan di tengah tidak
+// meninggalkan tulisan parsial.
+function updateKelasJabatanBatch_(currentUser, payload) {
+  var lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(10000);
+  } catch (e) {
+    throw new Error("Server sibuk: Operasi penyimpanan bersamaan terdeteksi. Silakan coba beberapa saat lagi.");
+  }
+
+  try {
+    var data = payload || {};
+    var ids = Array.isArray(data.ids) ? data.ids : [];
+    var kelasJabatan = data.kelasJabatan;
+
+    if (ids.length === 0) {
+      throw new Error('Daftar jabatan yang dipilih kosong.');
+    }
+    if (ids.length > 10000) {
+      throw new Error('Maksimal 10.000 jabatan per perubahan.');
+    }
+
+    var seenIds = Object.create(null);
+    for (var i = 0; i < ids.length; i++) {
+      var rawId = ids[i];
+      if (typeof rawId !== 'string' || rawId.trim() === '' ||
+          !SAFE_JABATAN_ID_RE_.test(rawId) || RESERVED_DB_KEYS_[rawId]) {
+        throw new Error('ID jabatan tidak valid.');
+      }
+    }
+    for (var d = 0; d < ids.length; d++) {
+      if (seenIds[ids[d]]) {
+        throw new Error('Daftar jabatan mengandung ID duplikat.');
+      }
+      seenIds[ids[d]] = true;
+    }
+
+    if (typeof kelasJabatan !== 'number' || !isFinite(kelasJabatan) ||
+        Math.floor(kelasJabatan) !== kelasJabatan || kelasJabatan < 1 || kelasJabatan > 17) {
+      throw new Error('Kelas jabatan harus bilangan bulat 1–17.');
+    }
+
+    var path = getFirebasePath_('jabatan');
+    var allRecords = fbGet_(path) || {};
+
+    // Otorisasi: peta unit yang diizinkan dihitung SEKALI di luar loop. Panggilan
+    // assertUnitAccess_ per record akan mengulang pembacaan cache + parse seluruh
+    // unitKerja + BFS untuk setiap ID (mahal pada batas 10.000 ID). Pesan galat
+    // dipertahankan sama persis dengan assertUnitAccess_ (fail-closed).
+    var isAdmin = !!(currentUser && currentUser.role === 'admin');
+    var allowedUnits = null;
+    if (!isAdmin) {
+      allowedUnits = (currentUser && currentUser.unitKerjaId)
+        ? getAllowedUnitKerjaIds_(currentUser.unitKerjaId)
+        : null;
+    }
+
+    // Verifikasi SEMUA ID + otorisasi SEMUA record sebelum menulis.
+    for (var j = 0; j < ids.length; j++) {
+      var id = ids[j];
+      var rec = allRecords[id];
+      if (!Object.prototype.hasOwnProperty.call(allRecords, id) || !rec) {
+        throw new Error('Jabatan dengan ID ' + id + ' tidak ditemukan.');
+      }
+      if (!isAdmin) {
+        if (!allowedUnits || !rec.unitKerjaId) {
+          throw new Error('Akses ditolak: Anda tidak memiliki akses ke unit kerja ini.');
+        }
+        if (!allowedUnits[rec.unitKerjaId]) {
+          throw new Error('Akses ditolak: Anda hanya dapat mengakses data pada OPD Anda sendiri.');
+        }
+      }
+    }
+
+    var now = new Date().toISOString();
+    var patchPayload = Object.create(null);
+    for (var k = 0; k < ids.length; k++) {
+      patchPayload[ids[k]] = { kelasJabatan: kelasJabatan, updatedAt: now };
+    }
+    fbPatch_(path, patchPayload);
+
+    invalidateCache_('jabatan');
+    removeLargeCache_('fb_' + CURRENT_TAHUN + '_statusSummary');
+    bumpJabatanCacheEpoch_();
+
+    return { success: true, count: ids.length, kelasJabatan: kelasJabatan, updatedIds: ids };
+  } finally {
+    try { lock.releaseLock(); } catch (e) {}
+  }
+}
+
 
 // Save all Anjab/ABK draft data in bulk (1 parallel read + 1 parallel write)
 function saveBulkAnjabData_(parentId, payload) {
@@ -1870,7 +1998,7 @@ function getJabatanByUnit_(unitId) {
 
 function getJabatanFull_(jabatanId) {
   if (!jabatanId) return null;
-  var cacheKey = 'fb_' + CURRENT_TAHUN + '_jfull_' + jabatanId;
+  var cacheKey = getJabatanFullCacheKey_(jabatanId);
   var cached = getLargeCache_(cacheKey);
   if (cached !== null && cached !== undefined) {
     return cached;

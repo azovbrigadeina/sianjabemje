@@ -1,4 +1,4 @@
-import { Jabatan, ReferensiJabatan, UnitKerja, AnomaliExclusion } from './types';
+import type { Jabatan, ReferensiJabatan, UnitKerja, AnomaliExclusion } from './types.ts';
 
 export type AnomaliType = 'TYPO_SPACE' | 'FUZZY_TYPO' | 'UNREFERENCED' | 'DISPARITAS_KELAS' | 'OUTLIER_STRUKTURAL' | 'OUTLIER_JENJANG_UTAMA' | 'DATA_YATIM';
 export type SeverityLevel = 'Tinggi' | 'Sedang' | 'Rendah';
