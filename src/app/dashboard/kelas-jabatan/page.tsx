@@ -10,6 +10,7 @@ import {
   summarizeKelasSelection,
   validateBulkUpdate,
 } from "@/lib/kelasJabatanUtils";
+import { getActiveYear } from "@/lib/constants";
 import { useUser } from "@/lib/UserContext";
 
 const PAGE_SIZE = 50;
@@ -20,6 +21,7 @@ export default function KelasJabatanPage() {
 
   const [opds, setOpds] = useState<UnitKerja[]>([]);
   const [allJabatans, setAllJabatans] = useState<Jabatan[]>([]);
+  const [loadedYear, setLoadedYear] = useState("");
   const [isLoading, setIsLoading] = useState(true);
   const [toast, setToast] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -45,6 +47,7 @@ export default function KelasJabatanPage() {
 
   const loadData = useCallback(async () => {
     const seq = ++loadSeqRef.current;
+    const yearAtRequest = getActiveYear();
     setIsLoading(true);
     setError(null);
     try {
@@ -58,6 +61,7 @@ export default function KelasJabatanPage() {
       );
       setOpds(units);
       setAllJabatans(bulk.jabatan ?? []);
+      setLoadedYear(yearAtRequest);
     } catch (err) {
       if (seq !== loadSeqRef.current) return;
       setError(err instanceof Error ? err.message : String(err));
@@ -73,10 +77,13 @@ export default function KelasJabatanPage() {
 
   useEffect(() => {
     const handleYearChanged = () => {
+      setAllJabatans([]);
+      setOpds([]);
       setSelectedIds(new Set());
+      setTargetKelas("");
+      setError(null);
       setPage(1);
       setShowConfirm(false);
-      setError(null);
       void loadData();
     };
 
@@ -198,6 +205,12 @@ export default function KelasJabatanPage() {
       return;
     }
 
+    if (loadedYear !== getActiveYear()) {
+      setError("Tahun aktif berubah. Muat ulang data sebelum menerapkan perubahan.");
+      return;
+    }
+    const submitYear = getActiveYear();
+
     setIsSubmitting(true);
     setError(null);
     try {
@@ -205,6 +218,12 @@ export default function KelasJabatanPage() {
         Array.from(selectedIds),
         kelasNum
       );
+      if (getActiveYear() !== submitYear) {
+        setError(
+          "Tahun aktif berubah saat perubahan dikirim. Muat ulang data untuk memastikan hasilnya."
+        );
+        return;
+      }
       const updatedIds = new Set(selectedIds);
       const updatedAt = new Date().toISOString();
       setAllJabatans((prev) =>
