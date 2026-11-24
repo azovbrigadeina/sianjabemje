@@ -35,6 +35,7 @@ export default function KelasJabatanPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const loadSeqRef = useRef(0);
 
   const showToast = useCallback((message: string) => {
     setToast(message);
@@ -43,6 +44,7 @@ export default function KelasJabatanPage() {
   }, []);
 
   const loadData = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
     setIsLoading(true);
     setError(null);
     try {
@@ -50,15 +52,17 @@ export default function KelasJabatanPage() {
         unitKerja?: UnitKerja[];
         jabatan?: Jabatan[];
       };
+      if (seq !== loadSeqRef.current) return;
       const units = [...(bulk.unitKerja ?? [])].sort((a, b) =>
         a.nama.localeCompare(b.nama)
       );
       setOpds(units);
       setAllJabatans(bulk.jabatan ?? []);
     } catch (err) {
+      if (seq !== loadSeqRef.current) return;
       setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setIsLoading(false);
+      if (seq === loadSeqRef.current) setIsLoading(false);
     }
   }, []);
 
