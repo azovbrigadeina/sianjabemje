@@ -1019,6 +1019,40 @@ function updateRecord(entity, id, payload, year = '2026') {
   return updated;
 }
 
+function updateKelasJabatanBatch(currentUser, ids, kelasJabatan, year = '2026') {
+  const list = Array.isArray(ids) ? ids : [];
+  if (list.length === 0) throw new Error('Daftar jabatan yang dipilih kosong.');
+  if (list.length > 10000) throw new Error('Maksimal 10.000 jabatan per perubahan.');
+  for (const id of list) {
+    if (typeof id !== 'string' || id.trim() === '') {
+      throw new Error('ID jabatan tidak valid.');
+    }
+  }
+  if (new Set(list).size !== list.length) {
+    throw new Error('Daftar jabatan mengandung ID duplikat.');
+  }
+  if (typeof kelasJabatan !== 'number' || !Number.isInteger(kelasJabatan) || kelasJabatan < 1 || kelasJabatan > 17) {
+    throw new Error('Kelas jabatan harus bilangan bulat 1–17.');
+  }
+
+  const jabatanPath = getEntityFirebasePath('jabatan', year);
+  const records = [];
+  for (const id of list) {
+    const rec = getDbNode(`${jabatanPath}/${id}`);
+    if (!rec) throw new Error(`Jabatan dengan ID ${id} tidak ditemukan.`);
+    if (currentUser.role !== 'admin') assertUnitAccess(currentUser, rec.unitKerjaId, year);
+    records.push({ id, rec });
+  }
+
+  const now = new Date().toISOString();
+  for (const { id, rec } of records) {
+    setDbNode(`${jabatanPath}/${id}`, { ...rec, kelasJabatan, updatedAt: now });
+  }
+  markDirtyPath(jabatanPath);
+  scheduleSaveDb();
+  return { success: true, count: list.length, kelasJabatan, updatedIds: list };
+}
+
 function touchJabatanTimestamp(jabatanId, year = '2026') {
   if (!jabatanId) return;
   const jab = getDbNode(`${year}/jabatan/${jabatanId}`);
@@ -1723,6 +1757,12 @@ async function handleSianjabAction(action, params, body, clientIp) {
       }
       scheduleSaveDb();
       return { success: true, count: updatedCount };
+    }
+
+    case 'updateKelasJabatanBatch': {
+      const payload = (body && body.data && typeof body.data === 'object') ? body.data : (body || {});
+      const ids = Array.isArray(payload.ids) ? payload.ids : [];
+      return updateKelasJabatanBatch(currentUser, ids, payload.kelasJabatan, year);
     }
 
     case 'saveABK': {
