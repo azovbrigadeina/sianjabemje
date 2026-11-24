@@ -239,6 +239,12 @@ async function invalidateTargetedCache(
     await deleteCacheByPrefix(`parentId=${parentId}`);
   }
 
+  // Bulk class update menyentuh banyak jabatan sekaligus: invalidasi namespace sekali
+  if (action === 'updateKelasJabatanBatch') {
+    await deleteCacheByPrefix(`jfull_${activeYear}_`);
+    await deleteCacheByPrefix('id=');
+  }
+
   // Invalidate ringkasan status dan bulk data yang terpengaruh
   await deleteCacheByPrefix(`getAnjabStatusSummary`);
   await deleteCacheByPrefix(`getBulkData`);
@@ -338,6 +344,7 @@ const EXTENDED_TIMEOUT_ACTIONS: Record<string, number> = {
   restoreFullDatabase: 180000,
   exportFullDatabase: 120000,
   exportForSitpp: 120000,
+  updateKelasJabatanBatch: 180000,
 };
 
 async function executeActualRequest<T = unknown>(
@@ -499,7 +506,8 @@ async function apiCall<T = unknown>(
     'migrateRootTo2026', 'restoreBatchJabatans', 'restoreBatchEntities',
     'exportForSitpp', 'generateAnjabWithAI', 'saveTemplate', 'saveTagMappings',
     'saveDeadline', 'registerVerificationCode', 'restoreFullDatabase',
-    'duplicateUnitKerja', 'createBatchJabatans', 'createBatchReferensi', 'invalidateAllCaches'
+    'duplicateUnitKerja', 'createBatchJabatans', 'createBatchReferensi', 'invalidateAllCaches',
+    'updateKelasJabatanBatch'
   ];
   const isWriteOperation = writeActions.includes(action) || !!opts.data;
   const activeYear = getActiveYear();
@@ -631,6 +639,13 @@ export const api = {
 
   updateJabatan: (id: string, data: unknown) =>
     apiCall('update', 'jabatan', { data, params: { id } }),
+
+  updateKelasJabatanBatch: (ids: string[], kelasJabatan: number) =>
+    apiCall<{ success: boolean; count: number; kelasJabatan: number; updatedIds: string[] }>(
+      'updateKelasJabatanBatch',
+      'jabatan',
+      { data: { ids, kelasJabatan } }
+    ),
 
   deleteJabatan: (id: string) =>
     apiCall('delete', 'jabatan', { params: { id } }),

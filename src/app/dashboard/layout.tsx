@@ -8,7 +8,7 @@ import { useUser } from "@/lib/UserContext";
 import Footer from "@/components/Footer";
 import ErrorBoundary from "@/components/ErrorBoundary";
 import { api } from "@/lib/api";
-import { SUPPORTED_YEARS } from "@/lib/constants";
+import { SUPPORTED_YEARS, setActiveYearCache } from "@/lib/constants";
 import { BRANDING } from "@/config/branding";
 
 
@@ -53,6 +53,7 @@ export default function DashboardLayout({
         if (yearRes && yearRes.activeYear) {
           const currentYear = localStorage.getItem("sianjab_active_year");
           setSelectedYear(yearRes.activeYear);
+          setActiveYearCache(yearRes.activeYear);
           localStorage.setItem("sianjab_active_year", yearRes.activeYear);
           if (currentYear !== yearRes.activeYear && typeof window !== "undefined") {
             window.dispatchEvent(new CustomEvent("yearChanged", { detail: yearRes.activeYear }));
@@ -73,6 +74,7 @@ export default function DashboardLayout({
 
   const handleYearChange = async (newYear: string) => {
     setSelectedYear(newYear);
+    setActiveYearCache(newYear);
     localStorage.setItem("sianjab_active_year", newYear);
     if (typeof window !== "undefined") {
       window.dispatchEvent(new CustomEvent("yearChanged", { detail: newYear }));
@@ -135,6 +137,7 @@ export default function DashboardLayout({
     if (pathname.includes('/laporan')) return 'Laporan';
     if (pathname.includes('/investigasi')) return 'Investigasi & Audit Anomali';
     if (pathname.includes('/referensi')) return 'Referensi Jabatan';
+    if (pathname.includes('/kelas-jabatan')) return 'Kelas Jabatan Massal';
     if (pathname.includes('/users')) return 'Manajemen User';
     if (pathname.includes('/pengaturan')) return 'Pengaturan AI';
     if (pathname.includes('/log-keamanan')) return 'Log Keamanan';
@@ -214,6 +217,9 @@ export default function DashboardLayout({
 
           <Link href="/dashboard/referensi" className={`${styles.navItem} ${pathname.includes('/referensi') ? styles.active : ''}`}>
             <span className={styles.navIcon}>📚</span> <span className={styles.navText}>Referensi Jabatan</span>
+          </Link>
+          <Link href="/dashboard/kelas-jabatan" className={`${styles.navItem} ${pathname.includes('/kelas-jabatan') ? styles.active : ''}`}>
+            <span className={styles.navIcon}>🎚️</span> <span className={styles.navText}>Kelas Jabatan</span>
           </Link>
           <Link href="/dashboard/investigasi" className={`${styles.navItem} ${pathname.includes('/investigasi') ? styles.active : ''}`}>
             <span className={styles.navIcon}>🔍</span> <span className={styles.navText}>Investigasi Anomali</span>
