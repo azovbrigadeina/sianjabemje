@@ -256,12 +256,18 @@ test('Sianjab Homeserver DB Engine - O(1) Secondary Index, CRUD, Bulk & Outbox',
       '127.0.0.1'
     );
     const before = getDbNode('2027/jabatan/jab_1').kelasJabatan;
-    await assert.rejects(() => call({ ids: [], kelasJabatan: 12 }), /kosong/i);
+    await assert.rejects(
+      () => call({ ids: [], kelasJabatan: 12 }),
+      (e) => e.statusCode === 400 && /kosong/i.test(e.message)
+    );
     await assert.rejects(() => call({ ids: ['jab_1'], kelasJabatan: 0 }), /Kelas jabatan/);
     await assert.rejects(() => call({ ids: ['jab_1'], kelasJabatan: 18 }), /Kelas jabatan/);
     await assert.rejects(() => call({ ids: ['jab_1'], kelasJabatan: 12.5 }), /Kelas jabatan/);
     await assert.rejects(() => call({ ids: ['jab_1'], kelasJabatan: '12' }), /Kelas jabatan/);
-    await assert.rejects(() => call({ ids: ['jab_1', 'jab_1'], kelasJabatan: 12 }), /duplikat/i);
+    await assert.rejects(
+      () => call({ ids: ['jab_1', 'jab_1'], kelasJabatan: 12 }),
+      (e) => e.statusCode === 400 && /duplikat/i.test(e.message)
+    );
     await assert.rejects(() => call({ ids: ['tidak_ada'], kelasJabatan: 12 }), /tidak ditemukan/i);
     await assert.rejects(
       () => call({ ids: Array.from({ length: 10001 }, (_, i) => `x${i}`), kelasJabatan: 12 }),

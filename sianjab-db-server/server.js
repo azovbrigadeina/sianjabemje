@@ -1021,7 +1021,11 @@ function updateRecord(entity, id, payload, year = '2026') {
 
 function updateKelasJabatanBatch(currentUser, ids, kelasJabatan, year = '2026') {
   const list = Array.isArray(ids) ? ids : [];
-  if (list.length === 0) throw new Error('Daftar jabatan yang dipilih kosong.');
+  if (list.length === 0) {
+    const err = new Error('Daftar jabatan yang dipilih kosong.');
+    err.statusCode = 400;
+    throw err;
+  }
   if (list.length > 10000) throw new Error('Maksimal 10.000 jabatan per perubahan.');
   for (const id of list) {
     if (typeof id !== 'string' || id.trim() === '') {
@@ -1029,7 +1033,9 @@ function updateKelasJabatanBatch(currentUser, ids, kelasJabatan, year = '2026') 
     }
   }
   if (new Set(list).size !== list.length) {
-    throw new Error('Daftar jabatan mengandung ID duplikat.');
+    const err = new Error('Daftar jabatan mengandung ID duplikat.');
+    err.statusCode = 400;
+    throw err;
   }
   if (typeof kelasJabatan !== 'number' || !Number.isInteger(kelasJabatan) || kelasJabatan < 1 || kelasJabatan > 17) {
     throw new Error('Kelas jabatan harus bilangan bulat 1–17.');
