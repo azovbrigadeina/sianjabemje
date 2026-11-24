@@ -1700,6 +1700,18 @@ function updateKelasJabatanBatch_(currentUser, payload) {
     var path = getFirebasePath_('jabatan');
     var allRecords = fbGet_(path) || {};
 
+    // Otorisasi: peta unit yang diizinkan dihitung SEKALI di luar loop. Panggilan
+    // assertUnitAccess_ per record akan mengulang pembacaan cache + parse seluruh
+    // unitKerja + BFS untuk setiap ID (mahal pada batas 10.000 ID). Pesan galat
+    // dipertahankan sama persis dengan assertUnitAccess_ (fail-closed).
+    var isAdmin = !!(currentUser && currentUser.role === 'admin');
+    var allowedUnits = null;
+    if (!isAdmin) {
+      allowedUnits = (currentUser && currentUser.unitKerjaId)
+        ? getAllowedUnitKerjaIds_(currentUser.unitKerjaId)
+        : null;
+    }
+
     // Verifikasi SEMUA ID + otorisasi SEMUA record sebelum menulis.
     for (var j = 0; j < ids.length; j++) {
       var id = ids[j];
@@ -1707,8 +1719,13 @@ function updateKelasJabatanBatch_(currentUser, payload) {
       if (!rec) {
         throw new Error('Jabatan dengan ID ' + id + ' tidak ditemukan.');
       }
-      if (!currentUser || currentUser.role !== 'admin') {
-        assertUnitAccess_(currentUser, rec.unitKerjaId);
+      if (!isAdmin) {
+        if (!allowedUnits || !rec.unitKerjaId) {
+          throw new Error('Akses ditolak: Anda tidak memiliki akses ke unit kerja ini.');
+        }
+        if (!allowedUnits[rec.unitKerjaId]) {
+          throw new Error('Akses ditolak: Anda hanya dapat mengakses data pada OPD Anda sendiri.');
+        }
       }
     }
 
