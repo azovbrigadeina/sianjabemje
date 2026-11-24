@@ -128,6 +128,18 @@ export function validateKelasTarget(value: number | null): string | null {
   return null;
 }
 
+/**
+ * Ubah isi kotak "Kelas tujuan" menjadi angka, atau `null` bila kotak kosong
+ * atau isinya bukan angka. Kotak kosong berarti "belum diisi" (tampilkan
+ * petunjuk, jangan galat); isi yang bukan angka berarti "salah isi" (galat).
+ */
+export function parseKelasTargetInput(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (trimmed === "") return null;
+  const value = Number(trimmed);
+  return Number.isFinite(value) ? value : null;
+}
+
 export function validateBulkUpdate(
   count: number,
   kelas: number | null

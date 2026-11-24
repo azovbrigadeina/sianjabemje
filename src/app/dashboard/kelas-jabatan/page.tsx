@@ -6,6 +6,7 @@ import { api } from "@/lib/api";
 import type { Jabatan, UnitKerja } from "@/lib/types";
 import {
   filterJabatanRows,
+  parseKelasTargetInput,
   summarizeFilteredRows,
   summarizeKelasSelection,
   validateBulkUpdate,
@@ -38,6 +39,7 @@ export default function KelasJabatanPage() {
 
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const loadSeqRef = useRef(0);
+  const kelasInputRef = useRef<HTMLInputElement | null>(null);
 
   const showToast = useCallback((message: string) => {
     setToast(message);
@@ -141,16 +143,27 @@ export default function KelasJabatanPage() {
     [filteredRows, selectedIds]
   );
 
-  const kelasNum = targetKelas.trim() === "" ? null : Number(targetKelas);
+  const kelasIsEmpty = targetKelas.trim() === "";
+  const kelasNum = parseKelasTargetInput(targetKelas);
+  const hasSelection = selectedIds.size > 0;
+  // Galat hanya muncul untuk isian yang benar-benar salah. Kotak yang masih
+  // kosong menampilkan petunjuk, bukan pesan merah — pengguna baru saja memilih
+  // baris dan belum tentu tahu harus mengisi kelas tujuan.
   const bulkError = useMemo(
-    () => validateBulkUpdate(selectedIds.size, kelasNum),
-    [selectedIds.size, kelasNum]
+    () => (kelasIsEmpty ? null : validateBulkUpdate(selectedIds.size, kelasNum)),
+    [selectedIds.size, kelasNum, kelasIsEmpty]
   );
 
   const summary = useMemo(
     () => summarizeKelasSelection(allJabatans, selectedIds, opds, kelasNum ?? 0),
     [allJabatans, selectedIds, opds, kelasNum]
   );
+
+  // Begitu bilah aksi muncul (pilihan pertama), arahkan fokus ke kotak kelas
+  // supaya jelas langkah berikutnya adalah mengisi kelas tujuan.
+  useEffect(() => {
+    if (hasSelection) kelasInputRef.current?.focus();
+  }, [hasSelection]);
 
   const scopeLabel = selectedUnitId
     ? unitById.get(selectedUnitId)?.nama ?? selectedUnitId
@@ -353,8 +366,9 @@ export default function KelasJabatanPage() {
             <strong>{selectedIds.size}</strong> jabatan dipilih
           </span>
           <label className={styles.bulkKelasLabel}>
-            Kelas tujuan
+            Kelas tujuan (1–17)
             <input
+              ref={kelasInputRef}
               className={styles.kelasInput}
               type="number"
               min={1}
@@ -368,7 +382,7 @@ export default function KelasJabatanPage() {
             type="button"
             className={styles.btnPrimary}
             onClick={openConfirm}
-            disabled={bulkError !== null || isSubmitting}
+            disabled={bulkError !== null || kelasIsEmpty || isSubmitting}
           >
             Ubah Kelas
           </button>
@@ -381,6 +395,11 @@ export default function KelasJabatanPage() {
             Batal pilih
           </button>
           {bulkError && <span className={styles.bulkError}>{bulkError}</span>}
+          {kelasIsEmpty && (
+            <span className={styles.bulkHint}>
+              Isi kelas tujuan 1–17 untuk mengaktifkan tombol.
+            </span>
+          )}
         </div>
       )}
 

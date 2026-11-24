@@ -153,6 +153,12 @@
   color: #ef4444;
 }
 
+.bulkHint {
+  font-size: 0.8rem;
+  font-weight: 500;
+  opacity: 0.75;
+}
+
 .btnPrimary {
   padding: 0.65rem 1.25rem;
   border: none;

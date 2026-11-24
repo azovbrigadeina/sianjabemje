@@ -5,6 +5,7 @@ import {
   filterJabatanRows,
   validateKelasTarget,
   validateBulkUpdate,
+  parseKelasTargetInput,
   summarizeFilteredRows,
   summarizeKelasSelection,
 } from "./kelasJabatanUtils.ts";
@@ -100,4 +101,21 @@ test("summarizeKelasSelection menghitung distribusi, target, OPD induk, dan unit
   assert.deepEqual(summary.rootOpdNames, ["Dinas Kesehatan"]);
   assert.deepEqual(summary.rootOpdCounts, [{ nama: "Dinas Kesehatan", count: 2 }]);
   assert.deepEqual(summary.unitNames, ["Dinas Kesehatan", "Puskesmas A"]);
+});
+
+test("parseKelasTargetInput membedakan kosong dari nilai tidak valid", () => {
+  // Kotak kosong berarti "belum diisi", bukan galat — halaman wajib menampilkan
+  // petunjuk, bukan pesan merah, dan tombol tetap nonaktif.
+  assert.equal(parseKelasTargetInput(""), null);
+  assert.equal(parseKelasTargetInput("   "), null);
+  assert.equal(parseKelasTargetInput("12"), 12);
+  assert.equal(parseKelasTargetInput(" 12 "), 12);
+  // Nilai yang benar-benar diketik tapi tidak valid tetap harus ditolak validasi.
+  assert.equal(parseKelasTargetInput("12,5"), null);
+  assert.equal(parseKelasTargetInput("abc"), null);
+  assert.equal(validateBulkUpdate(1, parseKelasTargetInput("12")), null);
+  assert.equal(
+    validateBulkUpdate(1, parseKelasTargetInput("12,5")),
+    "Kelas jabatan harus bilangan bulat 1–17."
+  );
 });
