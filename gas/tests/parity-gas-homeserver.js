@@ -239,6 +239,118 @@ async function main() {
   check('ARC-F3: password salah ditolak Homeserver', server.verifyPassword('salah', 'budi', hsHash).valid === false);
 
   // ----------------------------------------------------------
+  // 11. Paritas updateKelasJabatanBatch
+  // ----------------------------------------------------------
+  const bulkGasDb = {
+    '2026/unitKerja': {
+      u_dinkes: { id: 'u_dinkes', nama: 'Dinas Kesehatan', parentId: '' },
+      u_bid: { id: 'u_bid', nama: 'Bidang P2P', parentId: 'u_dinkes' },
+      u_bappeda: { id: 'u_bappeda', nama: 'Bappeda', parentId: '' },
+    },
+    '2026/jabatan': {
+      j1: { id: 'j1', nama: 'Dokter', kelasJabatan: 10, unitKerjaId: 'u_dinkes' },
+      j2: { id: 'j2', nama: 'Perawat', kelasJabatan: 9, unitKerjaId: 'u_bid' },
+      j3: { id: 'j3', nama: 'Analis', kelasJabatan: 8, unitKerjaId: 'u_bappeda' },
+      j4: { id: 'j4', nama: 'Tanpa Unit', kelasJabatan: 5 },
+    },
+  };
+  let gasPatch = null;
+  sandbox.fbGet_ = (p) => bulkGasDb[p] || null;
+  sandbox.fbPatch_ = (p, patch) => { gasPatch = { path: p, patch }; };
+
+  const gasAdminRes = sandbox.updateKelasJabatanBatch_(
+    { role: 'admin' },
+    { ids: ['j1', 'j3'], kelasJabatan: 12 }
+  );
+  check('KELAS-BATCH: GAS admin mengubah 2 record', gasAdminRes.count === 2 && gasPatch.path === '2026/jabatan' && gasPatch.patch.j1.kelasJabatan === 12 && gasPatch.patch.j3.kelasJabatan === 12 && !gasPatch.patch.j2);
+  check('KELAS-BATCH: GAS menaikkan epoch cache jfull', scriptProps.get('JABATAN_CACHE_EPOCH') === '1' && sandbox.getJabatanFullCacheKey_('j1').endsWith('_e1'));
+
+  gasPatch = null;
+  const gasOpRes = sandbox.updateKelasJabatanBatch_(
+    { role: 'operator', unitKerjaId: 'u_dinkes' },
+    { ids: ['j1', 'j2'], kelasJabatan: 11 }
+  );
+  check('KELAS-BATCH: GAS operator boleh pada OPD sendiri', gasOpRes.count === 2 && gasPatch.patch.j1.kelasJabatan === 11 && gasPatch.patch.j2.kelasJabatan === 11);
+
+  let gasDenied = false;
+  gasPatch = null;
+  try {
+    sandbox.updateKelasJabatanBatch_(
+      { role: 'operator', unitKerjaId: 'u_dinkes' },
+      { ids: ['j3'], kelasJabatan: 11 }
+    );
+  } catch (e) {
+    gasDenied = /Akses ditolak/.test(String(e && e.message));
+  }
+  check('KELAS-BATCH: GAS menolak operator lintas OPD', gasDenied && gasPatch === null);
+
+  let gasNoUnitDenied = false;
+  try {
+    sandbox.updateKelasJabatanBatch_(
+      { role: 'operator', unitKerjaId: 'u_dinkes' },
+      { ids: ['j4'], kelasJabatan: 11 }
+    );
+  } catch (e) {
+    gasNoUnitDenied = /Akses ditolak/.test(String(e && e.message));
+  }
+  check('KELAS-BATCH: GAS menolak record tanpa unit untuk operator', gasNoUnitDenied);
+
+  let gasInvalidClass = false;
+  try {
+    sandbox.updateKelasJabatanBatch_({ role: 'admin' }, { ids: ['j1'], kelasJabatan: 18 });
+  } catch (e) {
+    gasInvalidClass = /Kelas jabatan/.test(String(e && e.message));
+  }
+  check('KELAS-BATCH: GAS menolak kelas 18', gasInvalidClass);
+
+  let gasMissingDenied = false;
+  gasPatch = null;
+  try {
+    sandbox.updateKelasJabatanBatch_({ role: 'admin' }, { ids: ['tidak_ada'], kelasJabatan: 12 });
+  } catch (e) {
+    gasMissingDenied = /tidak ditemukan/.test(String(e && e.message));
+  }
+  check('KELAS-BATCH: GAS menolak ID tidak dikenal tanpa menulis', gasMissingDenied && gasPatch === null);
+
+  server.setDbNode('2026/unitKerja', bulkGasDb['2026/unitKerja']);
+  server.setDbNode('2026/jabatan', bulkGasDb['2026/jabatan']);
+  server.setDbNode('users', {
+    u_admin: { id: 'u_admin', username: 'admin', role: 'admin', isActive: true },
+    u_op: { id: 'u_op', username: 'op', role: 'operator', unitKerjaId: 'u_dinkes', isActive: true },
+  });
+  const hsAdminToken = server.generateAuthToken('admin');
+  const hsOpToken = server.generateAuthToken('op');
+
+  const hsAdminRes = await server.handleSianjabAction(
+    'updateKelasJabatanBatch',
+    { token: hsAdminToken, tahun: '2026' },
+    { ids: ['j1', 'j3'], kelasJabatan: 12 },
+    '127.0.0.1'
+  );
+  check('KELAS-BATCH: Homeserver admin mengubah 2 record', hsAdminRes.count === 2 && server.getDbNode('2026/jabatan/j1').kelasJabatan === 12 && server.getDbNode('2026/jabatan/j3').kelasJabatan === 12);
+
+  const hsOpRes = await server.handleSianjabAction(
+    'updateKelasJabatanBatch',
+    { token: hsOpToken, tahun: '2026' },
+    { ids: ['j1', 'j2'], kelasJabatan: 11 },
+    '127.0.0.1'
+  );
+  check('KELAS-BATCH: Homeserver operator boleh pada OPD sendiri', hsOpRes.count === 2 && server.getDbNode('2026/jabatan/j1').kelasJabatan === 11 && server.getDbNode('2026/jabatan/j2').kelasJabatan === 11);
+
+  let hsDenied = false;
+  try {
+    await server.handleSianjabAction(
+      'updateKelasJabatanBatch',
+      { token: hsOpToken, tahun: '2026' },
+      { ids: ['j3'], kelasJabatan: 11 },
+      '127.0.0.1'
+    );
+  } catch (e) {
+    hsDenied = /Forbidden/.test(String(e && e.message));
+  }
+  check('KELAS-BATCH: Homeserver menolak operator lintas OPD', hsDenied);
+
+  // ----------------------------------------------------------
   // Ringkasan
   // ----------------------------------------------------------
   console.log(`\nPASS: ${pass}  FAIL: ${fail}`);
