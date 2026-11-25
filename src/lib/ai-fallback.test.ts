@@ -17,14 +17,10 @@ test('kegagalan 500 dari proxy AI tidak diulang agar tidak menagih AI dua kali',
   assert.equal(shouldFallbackToGas({ action: 'testAiConnection', httpStatus: 500, message: 'timeout upstream' }), false);
 });
 
-test('login yang sudah dijawab bebaa tidak diulang ke GAS', () => {
-  assert.equal(shouldFallbackToGas({ action: 'login', httpStatus: 500, message: 'Username atau password salah' }), false);
-  assert.equal(shouldFallbackToGas({ action: 'login', httpStatus: 401, message: 'Username atau password salah' }), false);
-});
-
-test('login fallback ke GAS hanya bila bebaa tidak terjangkau', () => {
-  assert.equal(shouldFallbackToGas({ action: 'login', httpStatus: 0, message: 'Failed to fetch' }), true);
-  assert.equal(shouldFallbackToGas({ action: 'login', httpStatus: 503, message: 'Homeserver sedang OFF' }), true);
+test('login 401/500 dari bebaa tetap boleh dicoba ke GAS (toleransi user basi)', () => {
+  assert.equal(shouldFallbackToGas({ action: 'login', httpStatus: 401, message: 'Username atau password salah' }), true);
+  assert.equal(shouldFallbackToGas({ action: 'login', httpStatus: 500, message: 'Username atau password salah' }), true);
+  assert.equal(shouldFallbackToGas({ action: 'logout', httpStatus: 500, message: 'x' }), true);
 });
 
 test('AI tetap fallback bila bebaa benar-benar tidak terjangkau', () => {

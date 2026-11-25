@@ -47,10 +47,14 @@ export interface FallbackInput {
 }
 
 export function shouldFallbackToGas({ action, httpStatus, message }: FallbackInput): boolean {
+  // Login/logout selalu boleh dicoba ke GAS: daftar user bebaa bisa basi
+  // (operator baru dibuat via GAS saat outage) dan logout harus tetap tercabut.
+  if (action === 'login' || action === 'logout') return true;
+
   if (!isHomeserverNetworkFailure(httpStatus, message)) return false;
+
   if (PRIMARY_ACTIONS.includes(action)) {
-    // 500/501 = bebaa hidup tapi GAS/proxy-nya error → jangan ulangi
-    // (biaya AI ganda / kredensial dijawab backend berbeda).
+    // 500/501 = bebaa hidup tapi GAS/proxy-nya error → jangan ulangi (biaya AI).
     // 0/502/503/504 atau pesan "tidak terjangkau" = bebaa mati → boleh fallback.
     return httpStatus === 0 || httpStatus >= 502;
   }
