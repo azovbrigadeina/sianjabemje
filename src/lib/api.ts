@@ -5,7 +5,8 @@
 
 import { DuplicateUnitKerjaParams } from './types';
 import { getActiveYear } from '@/lib/constants';
-import { isHomeserverNetworkFailure } from './homeserver-failure';
+import { buildRequestHeaders } from './request-headers';
+import { resolveDbMode, shouldRouteToHomeserver, shouldFallbackToGas } from './db-routing';
 
 const API_BASE = process.env.NEXT_PUBLIC_GAS_DEPLOYMENT_URL || '';
 const DEFAULT_HOMESERVER_URL = process.env.NEXT_PUBLIC_HOMESERVER_URL || 'https://bebaa-server-1.tail56d53d.ts.net:8443';
@@ -26,11 +27,10 @@ let homeserverCircuitOpenUntil = 0;
 
 export function getLocalHomeserverConfig(): HomeserverConfig {
   if (typeof window === 'undefined') {
-    return { url: DEFAULT_HOMESERVER_URL, mode: 'RTDB' };
+    return { url: DEFAULT_HOMESERVER_URL, mode: 'HOMESERVER' };
   }
   const url = (localStorage.getItem(HS_URL_KEY) || DEFAULT_HOMESERVER_URL).replace(/\/+$/, '');
-  const rawMode = localStorage.getItem(HS_MODE_KEY);
-  const mode: 'HOMESERVER' | 'RTDB' = rawMode === 'HOMESERVER' ? 'HOMESERVER' : 'RTDB';
+  const mode = resolveDbMode(localStorage.getItem(HS_MODE_KEY));
   const secret = localStorage.getItem(HS_SECRET_KEY) || '';
   return { url, mode, secret };
 }
@@ -53,14 +53,17 @@ export function setLocalHomeserverConfig(cfg: Partial<HomeserverConfig>): Homese
 
 function shouldUseHomeserver(action: string): boolean {
   if (typeof window === 'undefined') return false;
-  // Login, AI generation, dan SiTPP publish tetap melalui GAS (Otoritas Kredensial & AI resmi)
-  if (action === 'login' || action === 'generateAnjabWithAI' || action === 'generateAnjabAi') {
-    return false;
-  }
+  // bebaa adalah database utama; RTDB hanya cadangan (write-behind).
+  // Login, draf AI, dan logout juga lewat bebaa — GAS tidak mendukung
+  // preflight CORS sehingga request ber-header dari browser rawan gagal.
   const cfg = getLocalHomeserverConfig();
-  if (cfg.mode !== 'HOMESERVER' || !cfg.url) return false;
-  if (Date.now() < homeserverCircuitOpenUntil) return false;
-  return true;
+  return shouldRouteToHomeserver({
+    action,
+    mode: cfg.mode,
+    url: cfg.url,
+    circuitOpenUntil: homeserverCircuitOpenUntil,
+    now: Date.now(),
+  });
 }
 
 interface ApiResponse<T = unknown> {
@@ -339,7 +342,9 @@ const inFlightRequests = new Map<string, Promise<unknown>>();
 
 // N4: Extended timeout per-action untuk proses berat
 const EXTENDED_TIMEOUT_ACTIONS: Record<string, number> = {
-  generateAnjabWithAI: 150000,
+  // > timeout proxy GAS di bebaa (150s) supaya error bebaa yang tampil lebih dulu,
+  // bukan AbortError client yang memicu fallback AI kedua (biaya ganda).
+  generateAnjabWithAI: 180000,
   testAiConnection: 60000,
   restoreFullDatabase: 180000,
   exportFullDatabase: 120000,
@@ -358,7 +363,8 @@ async function executeActualRequest<T = unknown>(
     action: string;
     entity: string;
     opts: Record<string, unknown>;
-  }
+  },
+  sendAuthorization = false
 ): Promise<T> {
   const timeoutMs = (context?.action && EXTENDED_TIMEOUT_ACTIONS[context.action])
     ? EXTENDED_TIMEOUT_ACTIONS[context.action]
@@ -374,11 +380,13 @@ async function executeActualRequest<T = unknown>(
 
   const fetchOpts: RequestInit = {
     method: isWriteOperation ? 'POST' : 'GET',
-    headers: {
-      ...(isWriteOperation ? { 'Content-Type': 'text/plain' } : {}),
-      // SEC-T8: token dikirim via header — tidak hanya query string.
-      ...(getAuthToken() ? { Authorization: `Bearer ${getAuthToken()}` } : {}),
-    },
+    // GAS tidak mendukung preflight CORS: Authorization hanya dikirim ke
+    // Homeserver. Token ke GAS tetap lewat query string (lihat apiCall).
+    headers: buildRequestHeaders({
+      isWriteOperation,
+      token: getAuthToken(),
+      sendAuthorization,
+    }),
     redirect: 'follow',
     signal: signalToUse,
   };
@@ -531,19 +539,19 @@ async function apiCall<T = unknown>(
   const executeWithSmartRouting = async (): Promise<T> => {
     if (useHs) {
       try {
-        return await executeActualRequest<T>(hsUrl, isWriteOperation, opts, { action, entity, opts });
+        return await executeActualRequest<T>(hsUrl, isWriteOperation, opts, { action, entity, opts }, true);
       } catch (hsErr) {
         const msg = String(hsErr instanceof Error ? hsErr.message : hsErr || '');
         // Jika error bisnis/validasi/auth dari server Homeserver (bukan error jaringan), lempar langsung
         const httpStatus = (hsErr as { httpStatus?: number })?.httpStatus ?? 0;
-        if (!isHomeserverNetworkFailure(httpStatus, msg)) {
+        if (!shouldFallbackToGas({ action, httpStatus, message: msg })) {
           throw hsErr;
         }
         console.warn('[SmartRouter] Homeserver tidak terjangkau, fallback otomatis ke GAS + RTDB:', msg);
         homeserverCircuitOpenUntil = Date.now() + 20000;
       }
     }
-    return executeActualRequest<T>(gasUrl, isWriteOperation, opts, { action, entity, opts });
+    return executeActualRequest<T>(gasUrl, isWriteOperation, opts, { action, entity, opts }, false);
   };
 
   // Cek cache untuk GET request (non-write) — memory + IndexedDB
@@ -877,13 +885,26 @@ export const api = {
 
   // A8 (audit 2026-10-07): cabut token di server saat logout (best-effort).
   // Pemanggil (UserContext) wajib memanggil ini SEBELUM cookie dihapus.
+  // bebaa adalah penerbit token (login lewat bebaa), jadi pencabutan harus
+  // sampai ke bebaa; GAS hanya dipakai saat mode RTDB / bebaa tidak terjangkau.
   logout: () => {
     if (typeof window === 'undefined') return;
     const authToken = getAuthToken();
     if (!authToken) return;
     const activeYear = getActiveYear();
-    const url = `${API_BASE}?action=logout&tahun=${activeYear}&token=${encodeURIComponent(authToken)}`;
-    fetch(url, { method: 'GET', redirect: 'follow' }).catch(() => {});
+    const query = `action=logout&tahun=${activeYear}&token=${encodeURIComponent(authToken)}`;
+    const cfg = getLocalHomeserverConfig();
+    const gasUrl = `${API_BASE}?${query}`;
+    if (!shouldUseHomeserver('logout')) {
+      fetch(gasUrl, { method: 'GET', redirect: 'follow' }).catch(() => {});
+      return;
+    }
+    const hsUrl = `${cfg.url}/api?${query}`;
+    fetch(hsUrl, { method: 'GET', redirect: 'follow' })
+      .then(res => (res.ok ? null : fetch(gasUrl, { method: 'GET', redirect: 'follow' })))
+      .catch(() => {
+        fetch(gasUrl, { method: 'GET', redirect: 'follow' }).catch(() => {});
+      });
   },
 
   warmUpGas: () => {

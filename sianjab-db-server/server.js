@@ -2467,6 +2467,11 @@ function setCorsHeaders(res, req) {
 function httpStatusForError(err) {
   if (err && err.statusCode) return err.statusCode;
   const msg = (err && err.message) || String(err);
+  // LGN-1: kegagalan login harus 4xx agar klien tidak menganggapnya gangguan
+  // jaringan lalu mengulang kredensial ke backend lain (GAS).
+  if (/username atau password salah|password salah/i.test(msg)) return 401;
+  if (/dinonaktifkan|nonaktif/i.test(msg)) return 403;
+  if (/terlalu banyak percobaan/i.test(msg)) return 429;
   if (/token tidak valid|kadaluarsa|login ulang|unauthorized/i.test(msg)) return 401;
   if (/akses ditolak|forbidden|hanya (administrator|admin)|tidak memiliki (akses|wewenang)/i.test(msg)) return 403;
   if (/wajib|tidak valid|harus|tidak ditemukan|sudah dipakai|maksimal/i.test(msg)) return 400;

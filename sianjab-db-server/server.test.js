@@ -492,6 +492,13 @@ test('ARC-F7: error API status code bermakna (bukan selalu 200)', () => {
   assert.equal(httpStatusForError(e), 429);
 });
 
+test('LGN-1: kegagalan login bukan 500 (cegah fallback ganda ke GAS)', () => {
+  const { httpStatusForError } = require('./server.js');
+  assert.equal(httpStatusForError(new Error('Username atau password salah')), 401);
+  assert.equal(httpStatusForError(new Error('Akun ini telah dinonaktifkan. Silakan hubungi Administrator.')), 403);
+  assert.equal(httpStatusForError(new Error('Terlalu banyak percobaan login gagal. Coba lagi dalam 15 menit.')), 429);
+});
+
 test('FE-T15: getJabatanByUnit menyertakan jabatan sub-unit', async () => {
   setDbNode('2027/unitKerja/unit_dinkes', { id: 'unit_dinkes', nama: 'Dinas Kesehatan' });
   setDbNode('2027/unitKerja/unit_puskesmas', { id: 'unit_puskesmas', nama: 'Puskesmas', parentId: 'unit_dinkes' });

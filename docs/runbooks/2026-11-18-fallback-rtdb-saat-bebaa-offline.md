@@ -1,7 +1,7 @@
 # Runbook — Mode RTDB saat Homeserver (bebaa) Offline
 
 **Tanggal:** 18 Nov 2026
-**Konteks:** Frontend memakai smart routing: mode `HOMESERVER` (default per-browser bisa `RTDB`). Login selalu lewat GAS. Bila homeserver tidak terjangkau, request otomatis fallback ke GAS + RTDB.
+**Konteks:** Frontend memakai smart routing: mode `HOMESERVER` (default; bebaa adalah database utama). Login, draf Anjab AI, dan logout juga lewat bebaa; GAS dipakai hanya saat mode di-switch ke `RTDB` atau saat bebaa tidak terjangkau.
 
 ---
 
@@ -9,7 +9,7 @@
 
 | Operasi | Perilaku |
 |---|---|
-| Login | Tetap jalan (selalu lewat GAS) |
+| Login | Fallback ke GAS (token GAS), hanya bila bebaa tidak terjangkau |
 | Baca data | Fallback ke GAS + RTDB setelah circuit breaker 20 detik |
 | Tulis data | Masuk ke GAS + RTDB (user tidak terblokir) |
 | Data yang dibaca | Hasil flush terakhir ke RTDB — bisa tertinggal sampai interval write-behind (default 3 menit) atau lebih |
@@ -70,7 +70,12 @@ Tulis saat outage masuk ke **RTDB**, bukan ke homeserver. Homeserver yang hidup 
 
 ## 5. Catatan teknis
 
+- bebaa adalah database utama. RTDB hanya cadangan (write-behind, flush tiap 3 menit).
+- Login, logout, dan draf Anjab AI selalu lewat bebaa. GAS hanya dipakai bila bebaa tidak terjangkau atau mode data di-switch ke `RTDB`.
+- CORS: Apps Script **tidak** menangani preflight `OPTIONS`. Request dari browser ke GAS wajib tanpa header `Authorization`; token GAS dikirim lewat query string. Header `Authorization` hanya untuk bebaa.
+- Aksi berbiaya (login, AI) tidak diulang ke GAS bila bebaa sudah menjawab; fallback hanya saat bebaa benar-benar tidak terjangkau (status 0 / 502 / 503 / 504).
+- `GAS_DEPLOYMENT_URL` dan `API_SECRET` di bebaa harus sama dengan deployment GAS agar proxy AI dan validasi token cocok.
 - Circuit breaker: 20 detik (`homeserverCircuitOpenUntil` di `src/lib/api.ts`).
-- Klasifikasi kegagalan: `src/lib/homeserver-failure.ts` (diuji `src/lib/homeserver-failure.test.ts`).
+- Klasifikasi kegagalan: `src/lib/db-routing.ts` (diuji `db-routing.test.ts` + `ai-fallback.test.ts`).
 - Default URL homeserver: `NEXT_PUBLIC_HOMESERVER_URL` (funnel `:8443`). Placeholder lama `:10000` sudah diperbaiki.
-- Mode disimpan per-browser di `localStorage` (`sianjab_db_mode`, `sianjab_homeserver_url`).
+- Mode disimpan per-browser di `localStorage` (`sianjab_db_mode`, `sianjab_homeserver_url`); tanpa nilai tersimpan, default `HOMESERVER`.
