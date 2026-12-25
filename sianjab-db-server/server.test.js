@@ -35,7 +35,9 @@ const {
   hashPasswordWithSalt,
   hashPasswordV1,
   hashPasswordLegacy,
-  verifyPassword
+  verifyPassword,
+  buildSitppExportPayload,
+  exportForSitpp
 } = require('./server.js');
 
 test('Sianjab Homeserver DB Engine - O(1) Secondary Index, CRUD, Bulk & Outbox', async (t) => {
@@ -669,4 +671,97 @@ test('SEC-R3/R2: login homeserver tidak membocorkan keberadaan akun', async () =
   assert.match(String(bad.message), /Username atau password salah/);
   const good = await handleSianjabAction('login', {}, { username: 'nonaktif', password: 'passnya' }, '127.0.0.52').catch((e) => e);
   assert.match(String(good.message), /dinonaktifkan/);
+});
+
+test('SITPP: buildSitppExportPayload menyusun opd_list dan org_master per tahun', () => {
+  const payload = buildSitppExportPayload({
+    '2026': {
+      unitKerja: {
+        u1: { id: 'u1', kode: 'OPD-01', nama: 'Dinas Pendidikan', parentId: '', urutan: 1 },
+        u2: { id: 'u2', kode: 'OPD-01-SUB', nama: 'Bidang SD', parentId: 'u1', sortOrder: 2 }
+      },
+      jabatan: {
+        j1: {
+          id: 'j1',
+          unitKerjaId: 'u1',
+          namaJabatan: 'Kepala Dinas',
+          jenisJabatan: 'Struktural',
+          kelasJabatan: 14,
+          parentId: '',
+          urutan: 1
+        }
+      },
+      abk: {
+        j1: { totalKebutuhan: 1.2, formasiPembulatan: 1 }
+      }
+    },
+    users: { u_admin: { username: 'admin' } }
+  });
+
+  assert.ok(payload.timestamp);
+  assert.deepEqual(payload.opd_list['2026']['OPD-01'], {
+    name: 'Dinas Pendidikan',
+    admin_parent_opd: '',
+    urutan: 1
+  });
+  assert.deepEqual(payload.opd_list['2026']['OPD-01-SUB'], {
+    name: 'Bidang SD',
+    admin_parent_opd: 'OPD-01',
+    urutan: 2
+  });
+  assert.deepEqual(payload.org_master['2026']['j1'], {
+    opd_id: 'OPD-01',
+    nama_jabatan: 'Kepala Dinas',
+    eselon: 'Struktural',
+    kelas: 14,
+    parent_id: '',
+    urutan: 1,
+    kebutuhan_abk: 1.2,
+    formasi_abk: 1
+  });
+});
+
+test('SITPP: exportForSitpp menulis paralel ke RTDB Sianjab & SiTPP tanpa proxy GAS', async () => {
+  const calls = [];
+  const mockHttp = async (url, method, body) => {
+    calls.push({ url, method, body });
+    return null;
+  };
+
+  const result = await exportForSitpp(mockHttp);
+  assert.ok(result.timestamp);
+  assert.ok(getDbNode('sianjab_export'));
+  assert.equal(getDbNode('sianjab_export').timestamp, result.timestamp);
+
+  // Harus menulis ke kedua RTDB (Sianjab + SiTPP)
+  const sianjabCalls = calls.filter((c) => c.url.includes('anjabmj-44141'));
+  const sitppCalls = calls.filter((c) => c.url.includes('sitpp-1305b'));
+  assert.ok(sianjabCalls.length >= 1, 'harus menulis ke Firebase Sianjab');
+  assert.ok(sitppCalls.length >= 1, 'harus menulis ke Firebase SiTPP');
+  assert.ok(calls.some((c) => c.method === 'PATCH' && c.url.includes('/sianjab_export.json')));
+});
+
+test('SITPP: handleSianjabAction(exportForSitpp) menolak non-admin tanpa memicu sesi berakhir', async () => {
+  setDbNode('users', Object.assign({}, getDbNode('users'), {
+    u_op_sitpp: { id: 'u_op_sitpp', username: 'op_sitpp', role: 'operator', unitKerjaId: 'u1', isActive: true, password: hashPasswordHmac('pass', 'op_sitpp') }
+  }));
+  const opToken = generateAuthToken('op_sitpp');
+  const err = await handleSianjabAction('exportForSitpp', { token: opToken }, {}).catch((e) => e);
+  assert.match(String(err.message), /Akses ditolak.*Administrator/);
+});
+
+test('USER: updateUser membuka body.data tanpa body.entity dan tidak menyimpan field token/data liar', async () => {
+  setDbNode('users', Object.assign({}, getDbNode('users'), {
+    u_admin_upd: { id: 'u_admin_upd', username: 'admin_upd', role: 'admin', isActive: true, password: hashPasswordHmac('pass', 'admin_upd') }
+  }));
+  const adminToken = generateAuthToken('admin_upd');
+  await handleSianjabAction(
+    'updateUser',
+    { id: 'u_op_sitpp', token: adminToken },
+    { data: { namaLengkap: 'Operator Updated' }, token: adminToken }
+  );
+  const stored = getDbNode('users/u_op_sitpp');
+  assert.equal(stored.namaLengkap, 'Operator Updated');
+  assert.equal(stored.data, undefined);
+  assert.equal(stored.token, undefined);
 });

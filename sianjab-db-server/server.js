@@ -1940,7 +1940,7 @@ async function handleSianjabAction(action, params, body, clientIp) {
 
     case 'createUser': {
       if (currentUser.role !== 'admin') throw new Error('Forbidden');
-      const uData = (body && body.data && body.entity) ? body.data : (body || {});
+      const uData = (body && body.data && typeof body.data === 'object' && !Array.isArray(body.data)) ? body.data : (body || {});
       if (!uData.username || !uData.password || !uData.role) {
         throw new Error('Username, password, dan role wajib diisi');
       }
@@ -1973,7 +1973,11 @@ async function handleSianjabAction(action, params, body, clientIp) {
       if (currentUser.role !== 'admin' && currentUser.id !== id) throw new Error('Forbidden');
       const existing = getDbNode(`users/${id}`);
       if (!existing) throw new Error('User tidak ditemukan');
-      const uData = { ...((body && body.data && body.entity) ? body.data : (body || {})) };
+      const rawUserData = (body && body.data && typeof body.data === 'object' && !Array.isArray(body.data)) ? body.data : (body || {});
+      const uData = { ...rawUserData };
+      delete uData.token;
+      delete uData.action;
+      delete uData.entity;
       // SEC-T5: self-update non-admin hanya boleh mengubah field aman.
       if (currentUser.role !== 'admin') {
         for (const k of Object.keys(uData)) {
@@ -2121,13 +2125,19 @@ async function handleSianjabAction(action, params, body, clientIp) {
       };
     }
 
+    case 'exportForSitpp': {
+      if (!currentUser || currentUser.role !== 'admin') {
+        throw new Error('Akses ditolak: Aksi ini hanya dapat dilakukan oleh Administrator.');
+      }
+      return await exportForSitpp();
+    }
+
     case 'generateAnjabWithAI':
     case 'testAiConnection':
-    case 'exportForSitpp':
     case 'checkSptOpd':
     case 'duplicateUnitKerja':
     case 'migrateRootTo2026': {
-      if (['exportForSitpp', 'duplicateUnitKerja', 'migrateRootTo2026'].includes(action) && dirtyPaths.size > 0) {
+      if (['duplicateUnitKerja', 'migrateRootTo2026'].includes(action) && dirtyPaths.size > 0) {
         await flushOutboxToRtdb();
       }
       const gasUrl = new URL(GAS_DEPLOYMENT_URL);
@@ -2152,6 +2162,151 @@ async function handleSianjabAction(action, params, body, clientIp) {
     default:
       throw new Error(`Unknown action: ${action}`);
   }
+}
+
+// ============================================================================
+// INTEGRASI SITPP: KOMPILASI & PUBLISH LANGSUNG DARI HOMESERVER
+// ============================================================================
+function buildSitppExportPayload(dbObj) {
+  const opdListByTahun = {};
+  const orgMasterByTahun = {};
+  const years = Object.keys(dbObj || {})
+    .filter((k) => /^\d{4}$/.test(k))
+    .sort();
+
+  for (const yr of years) {
+    const yearNode = dbObj[yr];
+    if (!yearNode || typeof yearNode !== 'object') continue;
+    const yearlyUnit = (yearNode.unitKerja && typeof yearNode.unitKerja === 'object') ? yearNode.unitKerja : {};
+    const yearlyJab = (yearNode.jabatan && typeof yearNode.jabatan === 'object') ? yearNode.jabatan : {};
+    const yearlyABK = (yearNode.abk && typeof yearNode.abk === 'object') ? yearNode.abk : {};
+
+    const unitKeys = Object.keys(yearlyUnit);
+    const jabKeys = Object.keys(yearlyJab);
+    if (unitKeys.length === 0 && jabKeys.length === 0) continue;
+
+    opdListByTahun[yr] = {};
+    orgMasterByTahun[yr] = {};
+
+    const opdIdMap = {};
+    for (const k of unitKeys) {
+      const unit = yearlyUnit[k];
+      if (unit && typeof unit === 'object') {
+        const kode = unit.kode !== undefined && unit.kode !== null ? String(unit.kode).trim() : '';
+        opdIdMap[k] = kode !== '' ? kode : k;
+      }
+    }
+
+    for (const k of unitKeys) {
+      const unit = yearlyUnit[k];
+      if (unit && typeof unit === 'object') {
+        const opdKey = opdIdMap[k];
+        const parentKey = (unit.parentId && opdIdMap[unit.parentId]) || unit.parentId || '';
+        const urutan =
+          unit.urutan !== undefined && !isNaN(Number(unit.urutan))
+            ? Number(unit.urutan)
+            : unit.sortOrder !== undefined && !isNaN(Number(unit.sortOrder))
+              ? Number(unit.sortOrder)
+              : 0;
+        opdListByTahun[yr][opdKey] = {
+          name: unit.nama || '',
+          admin_parent_opd: parentKey,
+          urutan
+        };
+      }
+    }
+
+    for (const k of jabKeys) {
+      const j = yearlyJab[k];
+      if (j && typeof j === 'object') {
+        const abkData = (yearlyABK[k] && typeof yearlyABK[k] === 'object') ? yearlyABK[k] : {};
+        const opdKey = (j.unitKerjaId && opdIdMap[j.unitKerjaId]) || j.unitKerjaId || '';
+        orgMasterByTahun[yr][k] = {
+          opd_id: opdKey,
+          nama_jabatan: j.namaJabatan || '',
+          eselon: j.jenisJabatan || '',
+          kelas: j.kelasJabatan || 1,
+          parent_id: j.parentId || '',
+          urutan: j.urutan !== undefined && !isNaN(Number(j.urutan)) ? Number(j.urutan) : 0,
+          kebutuhan_abk: abkData.totalKebutuhan || 0,
+          formasi_abk: abkData.formasiPembulatan || 0
+        };
+      }
+    }
+  }
+
+  return {
+    timestamp: new Date().toISOString(),
+    opd_list: opdListByTahun,
+    org_master: orgMasterByTahun
+  };
+}
+
+async function exportForSitpp(httpFn = httpRequestJson) {
+  const exportData = buildSitppExportPayload(db);
+  const { timestamp, opd_list: opdListByTahun, org_master: orgMasterByTahun } = exportData;
+  const years = Object.keys(opdListByTahun);
+
+  // Simpan snapshot sianjab_export di DB lokal Homeserver
+  db.sianjab_export = exportData;
+  const saved = saveDbNow();
+  if (!saved.ok) {
+    throw new Error(saved.error || 'Gagal menyimpan sianjab_export ke DB lokal');
+  }
+
+  // 1. Tulis paralel ke Firebase RTDB Sianjab
+  const sianjabAuth = `.json?auth=${encodeURIComponent(FIREBASE_SECRET)}&print=silent`;
+  const sianjabTasks = [
+    httpFn(`${FIREBASE_DB_URL}/sianjab_export${sianjabAuth}`, 'PATCH', { timestamp }, 60000)
+  ];
+  for (const tahun of years) {
+    sianjabTasks.push(
+      httpFn(`${FIREBASE_DB_URL}/sianjab_export/opd_list/${tahun}${sianjabAuth}`, 'PUT', opdListByTahun[tahun], 60000),
+      httpFn(`${FIREBASE_DB_URL}/sianjab_export/org_master/${tahun}${sianjabAuth}`, 'PUT', orgMasterByTahun[tahun], 60000)
+    );
+  }
+  await Promise.all(sianjabTasks);
+
+  // 2. Tulis paralel ke Firebase RTDB SiTPP (LIVE)
+  const isValidSitpp =
+    SITPP_FIREBASE_URL &&
+    !SITPP_FIREBASE_URL.includes('YOUR_') &&
+    SITPP_FIREBASE_URL.startsWith('http') &&
+    SITPP_SECRET &&
+    !SITPP_SECRET.includes('YOUR_');
+
+  if (isValidSitpp) {
+    const sitppAuth = `.json?auth=${encodeURIComponent(SITPP_SECRET)}&print=silent`;
+    const sitppTasks = [];
+    for (const tahun of years) {
+      sitppTasks.push(
+        httpFn(`${SITPP_FIREBASE_URL}/sianjab_export/opd_list/${tahun}${sitppAuth}`, 'PUT', opdListByTahun[tahun], 60000),
+        httpFn(`${SITPP_FIREBASE_URL}/sianjab_export/org_master/${tahun}${sitppAuth}`, 'PUT', orgMasterByTahun[tahun], 60000)
+      );
+    }
+    sitppTasks.push(
+      httpFn(`${SITPP_FIREBASE_URL}/sianjab_export${sitppAuth}`, 'PATCH', { timestamp }, 60000)
+    );
+    await Promise.all(sitppTasks);
+  }
+
+  // 3. Best-effort mirror ke SiTPP Failover Homeserver (jika dikonfigurasi)
+  const foUrl = (process.env.SITPP_FAILOVER_URL || '').trim().replace(/\/+$/, '');
+  const foSec = (process.env.SITPP_FAILOVER_SECRET || '').trim();
+  if (foUrl && foUrl.startsWith('http') && foSec) {
+    try {
+      await httpFn(
+        `${foUrl}/sianjab/sianjab_export.json?auth=${encodeURIComponent(foSec)}`,
+        'PUT',
+        exportData,
+        30000
+      );
+    } catch (foErr) {
+      console.warn('[SITPP Failover] Mirror diabaikan:', foErr.message || foErr);
+    }
+  }
+
+  return exportData;
 }
 
 // ============================================================================
@@ -2858,5 +3013,7 @@ module.exports = {
   calculateFormasiPembulatanServer,
   applyFormasiBatasServer,
   runBackupNow,
-  pruneBackupFiles
+  pruneBackupFiles,
+  buildSitppExportPayload,
+  exportForSitpp
 };

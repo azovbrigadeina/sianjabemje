@@ -22,7 +22,7 @@ export default function OperatorLayout({
   const { user, logout, isLoading } = useUser();
   const [opdName, setOpdName] = useState<string>("OPD");
   const [theme, setTheme] = useState<"light" | "dark">("light");
-  const [colorTheme, setColorTheme] = useState<"theme1" | "theme2">("theme1");
+  const [colorTheme, setColorTheme] = useState<"theme1" | "theme2">("theme2");
 
   // Load saved theme or default to light mode
   useEffect(() => {
@@ -33,7 +33,7 @@ export default function OperatorLayout({
 
     // Load saved color theme
     const savedColorTheme = localStorage.getItem("color-theme") as "theme1" | "theme2" | null;
-    const initialColorTheme = savedColorTheme || "theme1";
+    const initialColorTheme = savedColorTheme || "theme2";
     Promise.resolve().then(() => setColorTheme(initialColorTheme));
     document.documentElement.setAttribute("data-color-theme", initialColorTheme);
 

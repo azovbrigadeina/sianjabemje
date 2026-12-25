@@ -98,7 +98,7 @@ export default function RootLayout({
               try {
                 var t = localStorage.getItem('theme') || 'light';
                 document.documentElement.setAttribute('data-theme', t);
-                var c = localStorage.getItem('color-theme') || 'theme1';
+                var c = localStorage.getItem('color-theme') || 'theme2';
                 document.documentElement.setAttribute('data-color-theme', c);
               } catch (e) {}
             `,

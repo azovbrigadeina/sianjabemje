@@ -22,7 +22,7 @@ export default function DashboardLayout({
   const [isCollapsed, setIsCollapsed] = useState(false);
   const { user, logout, isLoading } = useUser();
   const [theme, setTheme] = useState<"light" | "dark">("light");
-  const [colorTheme, setColorTheme] = useState<"theme1" | "theme2">("theme1");
+  const [colorTheme, setColorTheme] = useState<"theme1" | "theme2">("theme2");
   const [selectedYear, setSelectedYear] = useState<string>("2026");
 
   // Load saved theme or default to light mode
@@ -34,7 +34,7 @@ export default function DashboardLayout({
     
     // Load saved color theme
     const savedColorTheme = localStorage.getItem("color-theme") as "theme1" | "theme2" | null;
-    const initialColorTheme = savedColorTheme || "theme1";
+    const initialColorTheme = savedColorTheme || "theme2";
     Promise.resolve().then(() => setColorTheme(initialColorTheme));
     document.documentElement.setAttribute("data-color-theme", initialColorTheme);
 

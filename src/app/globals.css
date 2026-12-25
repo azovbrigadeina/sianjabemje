@@ -2,10 +2,10 @@
   --background: #f8fafc;
   --foreground: #0f172a;
   
-  /* Fallback: Theme 1 Light */
-  --primary: 256, 65%, 50%; /* Vibrant purple-indigo */
-  --primary-hover: 256, 65%, 45%;
-  --secondary: 199, 89%, 48%; /* Vibrant cyan-blue */
+  /* Fallback: Theme 2 Light */
+  --primary: 212, 90%, 46%; /* Elegant Royal Blue */
+  --primary-hover: 212, 90%, 38%;
+  --secondary: 46, 95%, 48%; /* Elegant Golden Yellow */
   
   --glass-bg: rgba(255, 255, 255, 0.75);
   --glass-border: rgba(15, 23, 42, 0.08); /* Visible divider in light mode */
@@ -18,9 +18,9 @@
   --background: #f8fafc;
   --foreground: #0f172a;
   
-  --primary: 256, 65%, 50%;
-  --primary-hover: 256, 65%, 45%;
-  --secondary: 199, 89%, 48%;
+  --primary: 212, 90%, 46%;
+  --primary-hover: 212, 90%, 38%;
+  --secondary: 46, 95%, 48%;
   
   --glass-bg: rgba(255, 255, 255, 0.75);
   --glass-border: rgba(15, 23, 42, 0.08);
@@ -31,9 +31,9 @@
   --background: #09090b;
   --foreground: #fafafa;
   
-  --primary: 256, 75%, 65%;
-  --primary-hover: 256, 75%, 60%;
-  --secondary: 199, 89%, 60%;
+  --primary: 212, 90%, 58%;
+  --primary-hover: 212, 90%, 50%;
+  --secondary: 46, 95%, 52%;
   
   --glass-bg: rgba(20, 20, 25, 0.5);
   --glass-border: rgba(255, 255, 255, 0.08);
